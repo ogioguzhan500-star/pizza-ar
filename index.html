@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>FornoRosso · AR Pizza</title>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,700;1,400&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #000;
+    overflow: hidden;
+    font-family: 'DM Sans', sans-serif;
+    width: 100vw;
+    height: 100vh;
+  }
+
+  /* Camera feed */
+  #camera-video {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    z-index: 0;
+  }
+
+  /* Three.js canvas on top, transparent */
+  #ar-canvas {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 1;
+    pointer-events: all;
+  }
+
+  /* UI Layer */
+  .ui-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    pointer-events: none;
+  }
+
+  /* Top bar */
+  .top-bar {
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    padding: env(safe-area-inset-top, 16px) 20px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: linear-gradient(to bottom, rgba(0,0,0,0.55), transparent);
+  }
+
+  .brand {
+    font-family: 'Playfair Display', serif;
+    font-size: 1.3rem;
+    font-weight: 700;
+    color: white;
+    letter-spacing: -0.3px;
+  }
+
+  .brand span { color: #E8722A; }
+
+  .ar-badge {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(255,255,255,0.12);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(255,255,255,0.2);
+    color: white;
+    font-size: 0.7rem;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    padding: 6px 12px;
+    border-radius: 20px;
+  }
+
+  .ar-dot {
+    width: 7px; height: 7px;
+    background: #4AE870;
+    border-radius: 50%;
+    animation: blink 1.5s infinite;
+  }
+
+  @keyframes blink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.3; }
+  }
+
+  /* Center reticle */
+  .reticle {
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -60%);
+    width: 180px; height: 180px;
+    pointer-events: none;
+    opacity: 0.5;
+    transition: opacity 0.5s;
+  }
+
+  .reticle.hidden { opacity: 0; }
+
+  .reticle svg { width: 100%; height: 100%; }
+
+  /* Bottom info panel */
+  .info-panel {
+    position: absolute;
+    bottom: 0; left: 0; right: 0;
+    background: linear-gradient(transparent, rgba(0,0,0,0.75) 30%, rgba(0,0,0,0.92));
+    padding: 40px 24px calc(env(safe-area-inset-bottom, 0px) + 24px);
+  }
+
+  .product-label {
+    font-size: 0.68rem;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    color: #E8722A;
+    margin-bottom: 4px;
+  }
+
+  .product-name {
+    font-family: 'Playfair Display', serif;
+    font-size: 1.9rem;
+    font-weight: 700;
+    color: white;
+    line-height: 1.1;
+  }
+
+  .product-price {
+    font-size: 1.2rem;
+    color: #FFD580;
+    font-weight: 500;
+    margin-top: 4px;
+  }
+
+  .ingredients-row {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+    flex-wrap: wrap;
+  }
+
+  .chip {
+    background: rgba(255,255,255,0.1);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(255,255,255,0.18);
+    color: rgba(255,255,255,0.85);
+    font-size: 0.72rem;
+    padding: 5px 12px;
+    border-radius: 20px;
+  }
+
+  .controls-row {
+    display: flex;
+    gap: 10px;
+    margin-top: 16px;
+    pointer-events: all;
+  }
+
+  .ctrl-btn {
+    flex: 1;
+    padding: 13px;
+    background: rgba(255,255,255,0.1);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(255,255,255,0.2);
+    color: white;
+    font-family: 'DM Sans', sans-serif;
+    font-size: 0.82rem;
+    border-radius: 12px;
+    cursor: pointer;
+    transition: all 0.2s;
+    text-align: center;
+  }
+
+  .ctrl-btn:active { background: rgba(255,255,255,0.2); transform: scale(0.97); }
+
+  .ctrl-btn.primary {
+    background: #C8391A;
+    border-color: #C8391A;
+    font-weight: 500;
+  }
+
+  .ctrl-btn.primary:active { background: #A82E14; }
+
+  /* Size slider */
+  .size-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 10px;
+  }
+
+  .size-label {
+    color: rgba(255,255,255,0.5);
+    font-size: 0.72rem;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  #size-slider {
+    flex: 1;
+    -webkit-appearance: none;
+    height: 3px;
+    background: rgba(255,255,255,0.2);
+    border-radius: 2px;
+    outline: none;
+    pointer-events: all;
+  }
+
+  #size-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 20px; height: 20px;
+    background: #E8722A;
+    border-radius: 50%;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(232,114,42,0.5);
+  }
+
+  /* Permission screen */
+  #permission-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    background: #0D0A06;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 40px 32px;
+    text-align: center;
+  }
+
+  .perm-pizza { font-size: 5rem; margin-bottom: 24px; animation: float 3s ease-in-out infinite; }
+  @keyframes float { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-12px)} }
+
+  .perm-title {
+    font-family: 'Playfair Display', serif;
+    font-size: 1.8rem;
+    color: white;
+    margin-bottom: 10px;
+  }
+
+  .perm-sub {
+    color: rgba(255,255,255,0.5);
+    font-size: 0.9rem;
+    line-height: 1.6;
+    margin-bottom: 32px;
+  }
+
+  .perm-btn {
+    background: #C8391A;
+    color: white;
+    border: none;
+    padding: 16px 40px;
+    border-radius: 14px;
+    font-family: 'DM Sans', sans-serif;
+    font-size: 1rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s;
+    width: 100%;
+    max-width: 300px;
+  }
+
+  .perm-btn:hover { background: #A82E14; transform: translateY(-2px); }
+
+  .perm-note {
+    margin-top: 16px;
+    color: rgba(255,255,255,0.25);
+    font-size: 0.75rem;
+  }
+
+  /* Hint toast */
+  .hint-toast {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    background: rgba(0,0,0,0.6);
+    backdrop-filter: blur(10px);
+    color: white;
+    padding: 10px 20px;
+    border-radius: 30px;
+    font-size: 0.8rem;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.4s;
+    white-space: nowrap;
+  }
+
+  .hint-toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<!-- Camera background -->
+<video id="camera-video" autoplay playsinline muted></video>
+
+<!-- Three.js AR canvas -->
+<canvas id="ar-canvas"></canvas>
+
+<!-- UI -->
+<div class="ui-layer">
+  <div class="top-bar">
+    <div class="brand">Forno<span>Rosso</span></div>
+    <div class="ar-badge"><div class="ar-dot"></div> AR Canlı</div>
+  </div>
+
+  <div class="reticle" id="reticle">
+    <svg viewBox="0 0 180 180" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="90" cy="90" r="70" stroke="white" stroke-width="1" stroke-dasharray="4 6" opacity="0.6"/>
+      <line x1="90" y1="20" x2="90" y2="40" stroke="white" stroke-width="2" opacity="0.8"/>
+      <line x1="90" y1="140" x2="90" y2="160" stroke="white" stroke-width="2" opacity="0.8"/>
+      <line x1="20" y1="90" x2="40" y2="90" stroke="white" stroke-width="2" opacity="0.8"/>
+      <line x1="140" y1="90" x2="160" y2="90" stroke="white" stroke-width="2" opacity="0.8"/>
+      <circle cx="90" cy="90" r="4" fill="white" opacity="0.9"/>
+    </svg>
+  </div>
+
+  <div class="hint-toast" id="hint-toast">Döndürmek için sürükleyin</div>
+
+  <div class="info-panel">
+    <div class="product-label">Pizza · Klasik Napoli</div>
+    <div class="product-name">Margherita<br><em style="font-style:italic;font-weight:400;font-size:1.1rem;color:rgba(255,255,255,0.6)">Classica</em></div>
+    <div class="product-price">₺280 &nbsp;·&nbsp; ⌀ 30cm &nbsp;·&nbsp; 8 Dilim</div>
+    <div class="ingredients-row">
+      <span class="chip">🍅 San Marzano</span>
+      <span class="chip">🧀 Mozzarella</span>
+      <span class="chip">🌿 Fesleğen</span>
+      <span class="chip">🫒 Zeytinyağı</span>
+    </div>
+    <div class="size-row">
+      <span class="size-label">Boyut</span>
+      <input type="range" id="size-slider" min="0.4" max="1.8" step="0.05" value="1.0">
+    </div>
+    <div class="controls-row">
+      <button class="ctrl-btn" onclick="toggleSpin()">⟳ Döndür</button>
+      <button class="ctrl-btn" onclick="resetView()">↺ Sıfırla</button>
+      <button class="ctrl-btn primary">🛎 Sipariş Ver</button>
+    </div>
+  </div>
+</div>
+
+<!-- Permission screen -->
+<div id="permission-screen">
+  <div class="perm-pizza">🍕</div>
+  <div class="perm-title">AR Pizza Görüntüleyici</div>
+  <div class="perm-sub">Pizzayı masanın üzerinde gerçekmiş gibi görmek için kamera erişimine izin verin.</div>
+  <button class="perm-btn" onclick="startCamera()">📷 Kamerayı Aç</button>
+  <div class="perm-note">Kamera görüntünüz hiçbir yere gönderilmez</div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ── CAMERA ───────────────────────────────────────────────
+async function startCamera() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } },
+      audio: false
+    });
+    const video = document.getElementById('camera-video');
+    video.srcObject = stream;
+    video.play();
+    document.getElementById('permission-screen').style.display = 'none';
+    showHint('Sürükleyerek döndürün · Kaydırarak boyutlandırın');
+    setTimeout(() => { document.getElementById('reticle').classList.add('hidden'); }, 3000);
+  } catch (e) {
+    // Fallback: no camera, show blurred gradient bg
+    document.getElementById('permission-screen').style.display = 'none';
+    document.body.style.background = 'radial-gradient(ellipse at 30% 40%, #3a2010, #1a0d05 70%)';
+  }
+}
+
+function showHint(msg) {
+  const t = document.getElementById('hint-toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 3000);
+}
+
+// ── THREE.JS SETUP ───────────────────────────────────────
+const canvas = document.getElementById('ar-canvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setClearColor(0x000000, 0); // fully transparent
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(0, 3.2, 5.5);
+camera.lookAt(0, 0, 0);
+
+// ── LIGHTING ─────────────────────────────────────────────
+// Simulate natural restaurant light
+const sunLight = new THREE.DirectionalLight(0xFFF5E0, 2.8);
+sunLight.position.set(4, 8, 4);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.set(2048, 2048);
+sunLight.shadow.camera.near = 0.1;
+sunLight.shadow.camera.far = 30;
+sunLight.shadow.camera.left = -6;
+sunLight.shadow.camera.right = 6;
+sunLight.shadow.camera.top = 6;
+sunLight.shadow.camera.bottom = -6;
+sunLight.shadow.bias = -0.001;
+scene.add(sunLight);
+
+const fillLight = new THREE.DirectionalLight(0xCCE8FF, 0.6);
+fillLight.position.set(-5, 3, -3);
+scene.add(fillLight);
+
+const rimLight = new THREE.DirectionalLight(0xFFEECC, 0.8);
+rimLight.position.set(0, -1, -5);
+scene.add(rimLight);
+
+scene.add(new THREE.AmbientLight(0xFFEEDD, 1.2));
+
+// ── PROCEDURAL TEXTURES ──────────────────────────────────
+function tex(size, fn) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  fn(c.getContext('2d'), size);
+  const t = new THREE.CanvasTexture(c);
+  return t;
+}
+
+// Realistic dough top
+const doughTop = tex(1024, (ctx, s) => {
+  // Base color — baked golden
+  const bg = ctx.createRadialGradient(s/2, s/2, s*0.05, s/2, s/2, s*0.5);
+  bg.addColorStop(0,   '#C47020');
+  bg.addColorStop(0.5, '#B56215');
+  bg.addColorStop(0.78,'#7A3D08');
+  bg.addColorStop(1,   '#4A2005');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, s, s);
+
+  // Fine flour texture
+  for (let i = 0; i < 8000; i++) {
+    const x = Math.random()*s, y = Math.random()*s;
+    const a = Math.random()*0.12;
+    ctx.fillStyle = Math.random()>0.5 ? `rgba(255,220,140,${a})` : `rgba(60,20,0,${a})`;
+    ctx.fillRect(x, y, 1.5, 1.5);
+  }
+
+  // Bubble blisters
+  for (let i = 0; i < 40; i++) {
+    const angle = Math.random()*Math.PI*2;
+    const r2 = 0.55 + Math.random()*0.38;
+    const bx = s/2 + Math.cos(angle)*s*r2*0.5;
+    const by = s/2 + Math.sin(angle)*s*r2*0.5;
+    const br = 4 + Math.random()*18;
+    const g = ctx.createRadialGradient(bx-br*0.3, by-br*0.3, 1, bx, by, br);
+    g.addColorStop(0, 'rgba(255,210,120,0.6)');
+    g.addColorStop(0.5, 'rgba(180,90,20,0.3)');
+    g.addColorStop(1, 'rgba(60,20,0,0.5)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI*2); ctx.fill();
+  }
+
+  // Char spots on crust ring
+  for (let i = 0; i < 60; i++) {
+    const angle = Math.random()*Math.PI*2;
+    const dist = s*0.44 + Math.random()*s*0.05;
+    const bx = s/2 + Math.cos(angle)*dist;
+    const by = s/2 + Math.sin(angle)*dist;
+    const sz = 3 + Math.random()*14;
+    ctx.fillStyle = `rgba(15,5,0,${0.4+Math.random()*0.5})`;
+    ctx.beginPath(); ctx.arc(bx, by, sz, 0, Math.PI*2); ctx.fill();
+  }
+});
+
+// Tomato sauce
+const sauceTex = tex(512, (ctx, s) => {
+  ctx.fillStyle = '#9E1F0A';
+  ctx.fillRect(0, 0, s, s);
+  for (let i = 0; i < 3000; i++) {
+    const x=Math.random()*s, y=Math.random()*s;
+    const c = Math.random();
+    ctx.fillStyle = c>0.5
+      ? `rgba(180,60,20,${0.2+Math.random()*0.3})`
+      : `rgba(60,10,5,${0.15+Math.random()*0.25})`;
+    ctx.beginPath(); ctx.arc(x, y, Math.random()*5, 0, Math.PI*2); ctx.fill();
+  }
+  // Sheen
+  const shine = ctx.createRadialGradient(s*0.35, s*0.35, 0, s/2, s/2, s*0.5);
+  shine.addColorStop(0, 'rgba(255,120,60,0.15)');
+  shine.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = shine; ctx.fillRect(0,0,s,s);
+});
+
+// Mozzarella
+const cheeseTex = tex(1024, (ctx, s) => {
+  ctx.fillStyle = '#EDD870';
+  ctx.fillRect(0, 0, s, s);
+
+  // Big mozzarella blobs
+  const blobs = [
+    {x:0.3,y:0.3,rx:0.18,ry:0.13},{x:0.65,y:0.25,rx:0.14,ry:0.10},
+    {x:0.5,y:0.55,rx:0.20,ry:0.14},{x:0.2,y:0.65,rx:0.13,ry:0.09},
+    {x:0.75,y:0.6,rx:0.16,ry:0.11},{x:0.45,y:0.2,rx:0.10,ry:0.08},
+    {x:0.15,y:0.45,rx:0.11,ry:0.09},{x:0.8,y:0.38,rx:0.10,ry:0.08},
+  ];
+  blobs.forEach(b => {
+    const bx=b.x*s, by=b.y*s, brx=b.rx*s, bry=b.ry*s;
+    const g = ctx.createRadialGradient(bx-brx*0.2, by-bry*0.2, 2, bx, by, Math.max(brx,bry));
+    g.addColorStop(0, 'rgba(255,252,220,0.98)');
+    g.addColorStop(0.3, 'rgba(245,235,140,0.9)');
+    g.addColorStop(0.7, 'rgba(220,200,80,0.6)');
+    g.addColorStop(1, 'rgba(180,150,40,0)');
+    ctx.fillStyle = g;
+    ctx.save(); ctx.translate(bx, by); ctx.scale(1, bry/brx);
+    ctx.beginPath(); ctx.arc(0, 0, brx, 0, Math.PI*2); ctx.fill();
+    ctx.restore();
+  });
+
+  // Brown melted bits
+  for (let i = 0; i < 120; i++) {
+    const x=Math.random()*s, y=Math.random()*s;
+    ctx.fillStyle = `rgba(${140+Math.random()*60},${60+Math.random()*40},${10+Math.random()*20},${0.25+Math.random()*0.35})`;
+    ctx.beginPath(); ctx.arc(x, y, 1+Math.random()*6, 0, Math.PI*2); ctx.fill();
+  }
+
+  // Micro noise
+  for (let i=0;i<5000;i++) {
+    const x=Math.random()*s,y=Math.random()*s;
+    ctx.fillStyle=`rgba(255,255,200,${Math.random()*0.08})`;
+    ctx.fillRect(x,y,1,1);
+  }
+});
+
+// Crust side
+const crustSideTex = tex(512, (ctx, s) => {
+  const g = ctx.createLinearGradient(0, 0, 0, s);
+  g.addColorStop(0, '#C47020');
+  g.addColorStop(0.4, '#A05515');
+  g.addColorStop(1, '#5C2E08');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, s, s);
+  for (let i=0;i<3000;i++){
+    const x=Math.random()*s,y=Math.random()*s;
+    ctx.fillStyle=`rgba(${Math.random()>0.5?255:40},${Math.random()*80},0,${Math.random()*0.12})`;
+    ctx.fillRect(x,y,2,2);
+  }
+});
+
+// Basil leaf (more realistic)
+const basilTex = tex(256, (ctx, s) => {
+  ctx.clearRect(0,0,s,s);
+  // leaf shape
+  ctx.save();
+  ctx.translate(s/2, s/2);
+  ctx.rotate(Math.PI/8);
+  const lg = ctx.createRadialGradient(-s*0.05, -s*0.1, 2, 0, 0, s*0.38);
+  lg.addColorStop(0, '#4CAF2A');
+  lg.addColorStop(0.4, '#3A8C1E');
+  lg.addColorStop(0.8, '#2D6E15');
+  lg.addColorStop(1, 'rgba(20,60,10,0)');
+  ctx.fillStyle = lg;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, s*0.38, s*0.26, 0, 0, Math.PI*2);
+  ctx.fill();
+
+  // Veins
+  ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(-s*0.32,0); ctx.lineTo(s*0.32,0); ctx.stroke();
+  for (let i=-4;i<=4;i++) {
+    ctx.beginPath();
+    ctx.moveTo(i*s*0.05, 0);
+    ctx.lineTo(i*s*0.05 + s*0.07*(i>0?1:-1), -s*0.12);
+    ctx.stroke();
+  }
+  ctx.restore();
+});
+
+// ── PIZZA GROUP ──────────────────────────────────────────
+const pizzaGroup = new THREE.Group();
+scene.add(pizzaGroup);
+
+const R = 2.0; // radius
+
+// --- Dough base ---
+const baseGeo = new THREE.CylinderGeometry(R, R*0.97, 0.22, 80, 1);
+// Apply dough texture to top, crust side to sides
+const baseMats = [
+  new THREE.MeshStandardMaterial({ map: crustSideTex, roughness: 0.88, metalness: 0 }),
+  new THREE.MeshStandardMaterial({ map: doughTop, roughness: 0.82, metalness: 0 }),
+  new THREE.MeshStandardMaterial({ color: 0x7A3D08, roughness: 0.9 }),
+];
+const base = new THREE.Mesh(baseGeo, baseMats);
+base.castShadow = true;
+base.receiveShadow = true;
+pizzaGroup.add(base);
+
+// --- Puffy crust ring ---
+const crustCurve = new THREE.TorusGeometry(R - 0.05, 0.26, 20, 80);
+const crustMat = new THREE.MeshStandardMaterial({
+  map: crustSideTex,
+  roughness: 0.88,
+  metalness: 0,
+  bumpMap: crustSideTex,
+  bumpScale: 0.04,
+});
+const crustRing = new THREE.Mesh(crustCurve, crustMat);
+crustRing.rotation.x = Math.PI/2;
+crustRing.position.y = 0.13;
+crustRing.castShadow = true;
+pizzaGroup.add(crustRing);
+
+// Crust bumps (air pockets)
+for (let i = 0; i < 32; i++) {
+  const a = (i/32)*Math.PI*2 + Math.random()*0.1;
+  const geo = new THREE.SphereGeometry(0.08+Math.random()*0.07, 8, 6);
+  const mat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(0.45+Math.random()*0.08, 0.2+Math.random()*0.05, 0.02),
+    roughness: 0.9,
+  });
+  const b = new THREE.Mesh(geo, mat);
+  b.position.set(Math.cos(a)*(R-0.05), 0.26+Math.random()*0.08, Math.sin(a)*(R-0.05));
+  b.castShadow = true;
+  pizzaGroup.add(b);
+}
+
+// --- Sauce ---
+const sauceGeo = new THREE.CylinderGeometry(R*0.855, R*0.855, 0.04, 64);
+const sauceMat = new THREE.MeshStandardMaterial({
+  map: sauceTex, roughness: 0.75, metalness: 0,
+  emissive: new THREE.Color(0.05,0,0), emissiveIntensity: 0.3,
+});
+const sauceLayer = new THREE.Mesh(sauceGeo, sauceMat);
+sauceLayer.position.y = 0.13;
+pizzaGroup.add(sauceLayer);
+
+// --- Cheese ---
+const cheeseGeo = new THREE.CylinderGeometry(R*0.82, R*0.82, 0.06, 64);
+const cheeseMat = new THREE.MeshStandardMaterial({
+  map: cheeseTex, roughness: 0.45, metalness: 0.04,
+  emissive: new THREE.Color(0.12, 0.08, 0), emissiveIntensity: 0.35,
+});
+const cheeseLayer = new THREE.Mesh(cheeseGeo, cheeseMat);
+cheeseLayer.position.y = 0.165;
+pizzaGroup.add(cheeseLayer);
+
+// --- Basil leaves ---
+const basilData = [
+  {x:0.5,z:0.6,rot:-0.4,scale:1.1},{x:-0.7,z:0.3,rot:1.3,scale:0.9},
+  {x:0.1,z:-0.8,rot:-0.9,scale:1.0},{x:0.9,z:-0.2,rot:0.5,scale:1.2},
+  {x:-0.4,z:-0.6,rot:-1.5,scale:0.85},{x:-0.9,z:0.7,rot:2.1,scale:1.0},
+  {x:0.3,z:0.2,rot:0.2,scale:0.8},
+];
+
+basilData.forEach(b => {
+  const geo = new THREE.PlaneGeometry(0.52, 0.36);
+  const mat = new THREE.MeshStandardMaterial({
+    map: basilTex, transparent: true, alphaTest: 0.05,
+    roughness: 0.7, side: THREE.DoubleSide,
+    emissive: new THREE.Color(0,0.08,0), emissiveIntensity: 0.6,
+  });
+  const leaf = new THREE.Mesh(geo, mat);
+  leaf.position.set(b.x, 0.2, b.z);
+  leaf.rotation.x = -Math.PI/2 + (Math.random()-0.5)*0.25;
+  leaf.rotation.z = b.rot;
+  leaf.scale.setScalar(b.scale);
+  pizzaGroup.add(leaf);
+});
+
+// --- Olive oil glossy spots ---
+for (let i = 0; i < 10; i++) {
+  const a = Math.random()*Math.PI*2, d = Math.random()*1.4;
+  const geo = new THREE.CircleGeometry(0.03+Math.random()*0.07, 8);
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xFFEE88, roughness: 0.05, metalness: 0.15, transparent: true, opacity: 0.65,
+  });
+  const oil = new THREE.Mesh(geo, mat);
+  oil.position.set(Math.cos(a)*d, 0.2, Math.sin(a)*d);
+  oil.rotation.x = -Math.PI/2;
+  pizzaGroup.add(oil);
+}
+
+// Shadow receiver plane (invisible, just for shadow)
+const shadowGeo = new THREE.PlaneGeometry(10, 10);
+const shadowMat = new THREE.ShadowMaterial({ opacity: 0.35 });
+const shadowPlane = new THREE.Mesh(shadowGeo, shadowMat);
+shadowPlane.rotation.x = -Math.PI/2;
+shadowPlane.position.y = -0.12;
+shadowPlane.receiveShadow = true;
+scene.add(shadowPlane);
+
+// ── INTERACTION ───────────────────────────────────────────
+let isDragging = false, prevX = 0, prevY = 0;
+let targetRotY = 0, targetRotX = -0.15;
+let rotY = 0, rotX = -0.15;
+let isSpinning = false;
+let pizzaScale = 1.0;
+
+canvas.addEventListener('mousedown', e => { isDragging = true; prevX = e.clientX; prevY = e.clientY; isSpinning = false; });
+canvas.addEventListener('touchstart', e => { isDragging = true; prevX = e.touches[0].clientX; prevY = e.touches[0].clientY; isSpinning = false; }, {passive:true});
+
+document.addEventListener('mousemove', e => {
+  if (!isDragging) return;
+  targetRotY += (e.clientX - prevX) * 0.013;
+  targetRotX += (e.clientY - prevY) * 0.008;
+  targetRotX = Math.max(-0.7, Math.min(0.5, targetRotX));
+  prevX = e.clientX; prevY = e.clientY;
+});
+
+document.addEventListener('touchmove', e => {
+  if (!isDragging) return;
+  targetRotY += (e.touches[0].clientX - prevX) * 0.013;
+  targetRotX += (e.touches[0].clientY - prevY) * 0.008;
+  targetRotX = Math.max(-0.7, Math.min(0.5, targetRotX));
+  prevX = e.touches[0].clientX; prevY = e.touches[0].clientY;
+}, {passive:true});
+
+document.addEventListener('mouseup', () => isDragging = false);
+document.addEventListener('touchend', () => isDragging = false);
+
+// Pinch to scale
+let lastPinchDist = null;
+canvas.addEventListener('touchmove', e => {
+  if (e.touches.length === 2) {
+    const dx = e.touches[0].clientX - e.touches[1].clientX;
+    const dy = e.touches[0].clientY - e.touches[1].clientY;
+    const dist = Math.sqrt(dx*dx+dy*dy);
+    if (lastPinchDist) {
+      pizzaScale *= dist / lastPinchDist;
+      pizzaScale = Math.max(0.3, Math.min(2.5, pizzaScale));
+      document.getElementById('size-slider').value = pizzaScale;
+    }
+    lastPinchDist = dist;
+  }
+}, {passive:true});
+canvas.addEventListener('touchend', () => lastPinchDist = null);
+
+// Slider
+document.getElementById('size-slider').addEventListener('input', function() {
+  pizzaScale = parseFloat(this.value);
+});
+
+function toggleSpin() {
+  isSpinning = !isSpinning;
+  showHint(isSpinning ? '⟳ Dönüyor...' : '⏸ Durdu');
+}
+
+function resetView() {
+  targetRotY = 0; targetRotX = -0.15;
+  isSpinning = false;
+  pizzaScale = 1.0;
+  document.getElementById('size-slider').value = 1.0;
+}
+
+// ── ANIMATE ───────────────────────────────────────────────
+const clock = new THREE.Clock();
+
+function animate() {
+  requestAnimationFrame(animate);
+  const t = clock.getElapsedTime();
+
+  if (isSpinning) targetRotY += 0.015;
+
+  rotY += (targetRotY - rotY) * 0.09;
+  rotX += (targetRotX - rotX) * 0.09;
+
+  pizzaGroup.rotation.y = rotY;
+  pizzaGroup.rotation.x = rotX;
+
+  // Gentle bob
+  pizzaGroup.position.y = Math.sin(t * 0.5) * 0.05;
+
+  // Scale
+  const s = pizzaScale;
+  pizzaGroup.scale.set(s, s, s);
+
+  // Subtle light flicker (candle/restaurant)
+  sunLight.intensity = 2.8 + Math.sin(t * 3.7) * 0.08;
+
+  renderer.render(scene, camera);
+}
+
+animate();
+
+// Resize
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
